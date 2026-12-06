@@ -43,8 +43,8 @@ Tests: `uv run pytest` (against an in-memory fake of AdGuard's API).
 2. **Tailscale admin console → DNS:** add nameserver `100.107.143.11`, turn on **Override local DNS**.
 3. **iPhone:** install Tailscale, sign in, turn on **VPN On Demand**. Then set its Tailscale IP
    under `[devices.iphone]` in `config.toml` and restart the service.
-4. **Both devices:** turn off **iCloud Private Relay** and **Limit IP Address Tracking** (they route
-   Safari's DNS around the filter). On the Mac, turn off "Secure DNS" in Chrome/Firefox.
+4. **Mac:** turn off "Secure DNS" in Chrome/Firefox. iCloud Private Relay needs no action: the
+   server answers `mask.icloud.com` with NXDOMAIN for my devices, which makes them turn it off.
 5. **Mac browser history:** `curl -s http://100.107.143.11:8787/mac/install.sh | bash -s -- <UPLOAD_KEY>`
    (`UPLOAD_KEY` is in `.env`). For Safari, give `/usr/bin/python3` Full Disk Access.
 

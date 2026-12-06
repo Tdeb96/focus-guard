@@ -193,6 +193,9 @@ class Guard:
     def managed_rules(self, state: dict[str, bool]) -> list[str]:
         rules = []
         for d, blocked in state.items():
+            # Always, even while unlocked. NXDOMAIN (not 0.0.0.0) is what makes Apple devices
+            # switch iCloud Private Relay off for this network instead of routing DNS around us.
+            rules += [f"||{dom}^$client='{CLIENT_PREFIX}{d}',dnsrewrite=NXDOMAIN" for dom in self.cfg.always_nxdomain]
             if blocked:
                 rules += [f"||{dom}^$client='{CLIENT_PREFIX}{d}'" for dom in self.cfg.domains]
         return rules

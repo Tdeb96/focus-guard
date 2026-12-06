@@ -59,6 +59,7 @@ class Config:
     devices: dict[str, str]  # name -> Tailscale IP ("" = not set up yet)
     services: list[str]
     domains: list[str]
+    always_nxdomain: list[str]
     free_windows: list[Window]
     git_enabled: bool
     git_tokens: int
@@ -107,6 +108,7 @@ def load(path: Path | None = None, env: Path | None = None) -> Config:
         devices={n: d.get("ip", "") for n, d in raw.get("devices", {}).items()},
         services=list(blk.get("services", [])),
         domains=list(blk.get("domains", [])),
+        always_nxdomain=list(blk.get("always_nxdomain", [])),
         free_windows=[
             Window([DAYS.index(d) for d in w["days"]], _hm(w["start"]), _hm(w["end"]))
             for w in raw.get("free_windows", [])

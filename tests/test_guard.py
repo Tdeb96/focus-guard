@@ -112,7 +112,9 @@ def test_blocked_by_default_and_unlock_flow(env):
     assert res["until"] == "12:30" and res["pool"] == "free"
     assert fake.clients["focus-macbook"]["blocked_services"] == []
     assert fake.clients["focus-iphone"]["blocked_services"] == []
-    assert not any("$client" in r for r in fake.user_rules)
+    assert not any("nu.nl" in r for r in fake.user_rules)
+    # Private Relay stays blocked while unlocked
+    assert "||mask.icloud.com^$client='focus-macbook',dnsrewrite=NXDOMAIN" in fake.user_rules
     assert g.balance(NOON)["free"] == 2
 
     g.tick(NOON + 31 * 60)
