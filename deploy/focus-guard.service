@@ -1,0 +1,13 @@
+# User service: ~/.config/systemd/user/focus-guard.service
+[Unit]
+Description=focus-guard: screen-time tokens enforced through AdGuard Home
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/projects/focus-guard
+ExecStart=%h/.local/bin/uv run python -m focus_guard serve
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

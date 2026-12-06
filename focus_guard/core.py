@@ -1,0 +1,266 @@
+"""Tokens, unlock sessions and enforcement. Everything takes `now` (epoch seconds) for testability."""
+from __future__ import annotations
+
+import glob
+import logging
+import os
+import sqlite3
+import subprocess
+import threading
+import time
+from functools import wraps
+from datetime import datetime, time as dtime, timedelta
+
+from .adguard import CLIENT_PREFIX, AdGuard
+from .config import Config
+from .notify import notify
+
+log = logging.getLogger("focus_guard")
+
+
+class Refused(Exception):
+    """An unlock or claim that the rules don't allow. The message is shown to the user."""
+
+
+def locked(fn):
+    @wraps(fn)
+    def inner(self, *a, **kw):
+        with self.lock:
+            return fn(self, *a, **kw)
+    return inner
+
+
+class Guard:
+    def __init__(self, cfg: Config, con: sqlite3.Connection, adguard: AdGuard | None = None):
+        self.cfg, self.con, self.adguard = cfg, con, adguard
+        self.lock = threading.RLock()
+
+    # --- time helpers ------------------------------------------------------
+    def local(self, now: float) -> datetime:
+        return datetime.fromtimestamp(now, self.cfg.tz)
+
+    def day(self, now: float) -> str:
+        return self.local(now).date().isoformat()
+
+    def day_start(self, now: float) -> float:
+        d = self.local(now)
+        return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+    @staticmethod
+    def _in_range(t: dtime, start: dtime, end: dtime) -> bool:
+        return start <= t < end if start <= end else (t >= start or t < end)
+
+    def in_quiet_hours(self, now: float) -> bool:
+        if not (self.cfg.quiet_start and self.cfg.quiet_end):
+            return False
+        return self._in_range(self.local(now).time(), self.cfg.quiet_start, self.cfg.quiet_end)
+
+    def free_window(self, now: float):
+        d = self.local(now)
+        for w in self.cfg.free_windows:
+            if d.weekday() in w.days and self._in_range(d.time(), w.start, w.end):
+                return w
+        return None
+
+    # --- tokens -------------------------------------------------------------
+    def balance(self, now: float) -> dict:
+        day = self.day(now)
+        spent_free = -self.con.execute(
+            "SELECT COALESCE(SUM(delta),0) FROM ledger WHERE pool='free' AND day=?", (day,)).fetchone()[0]
+        earned = self.con.execute("SELECT COALESCE(SUM(delta),0) FROM ledger WHERE pool='earned'").fetchone()[0]
+        return {"free": max(0, self.cfg.daily_tokens - spent_free), "earned": earned,
+                "total": max(0, self.cfg.daily_tokens - spent_free) + earned}
+
+    def _add(self, now: float, pool: str, delta: int, kind: str, ref: str | None = None, note: str | None = None):
+        self.con.execute("INSERT INTO ledger(ts, day, pool, delta, kind, ref, note) VALUES (?,?,?,?,?,?,?)",
+                         (int(now), self.day(now), pool, delta, kind, ref, note))
+
+    @locked
+    def earn(self, now: float, n: int, kind: str, ref: str | None, note: str) -> int:
+        """Add earned tokens, respecting the bank cap. Returns how many were actually added."""
+        room = self.cfg.bank_cap - self.balance(now)["earned"]
+        n = max(0, min(n, room))
+        if n:
+            self._add(now, "earned", n, kind, ref, note)
+            notify(self.cfg, f"🪙 +{n} token{'s' if n > 1 else ''}: {note}")
+        return n
+
+    def earned_today(self, now: float, kind: str, ref: str | None = None) -> int:
+        q = "SELECT COALESCE(SUM(delta),0) FROM ledger WHERE pool='earned' AND delta>0 AND day=? AND kind=?"
+        args: list = [self.day(now), kind]
+        if ref is not None:
+            q += " AND ref=?"
+            args.append(ref)
+        return self.con.execute(q, args).fetchone()[0]
+
+    @locked
+    def claim_quest(self, now: float, quest_id: str, proof: str) -> int:
+        q = self.cfg.quests.get(quest_id)
+        if not q:
+            raise Refused(f"Unknown quest '{quest_id}'. Known: {', '.join(self.cfg.quests)}")
+        if not proof.strip():
+            raise Refused("A quest needs proof.")
+        if q.repeatable == "daily" and self.earned_today(now, "quest", quest_id):
+            raise Refused(f"'{q.name}' was already claimed today.")
+        if q.repeatable == "once" and self.con.execute(
+                "SELECT 1 FROM ledger WHERE kind='quest' AND ref=?", (quest_id,)).fetchone():
+            raise Refused(f"'{q.name}' can only be claimed once.")
+        got = self.earn(now, q.tokens, "quest", quest_id, f"{q.name} — {proof.strip()}")
+        if not got:
+            raise Refused(f"The token bank is full ({self.cfg.bank_cap}). Spend some first.")
+        return got
+
+    @locked
+    def grant_adhoc(self, now: float, n: int, reason: str) -> int:
+        left = self.cfg.adhoc_daily_cap - self.earned_today(now, "adhoc")
+        if left <= 0:
+            raise Refused(f"Already granted the maximum of {self.cfg.adhoc_daily_cap} ad-hoc tokens today.")
+        if not reason.strip():
+            raise Refused("Say what was done.")
+        got = self.earn(now, min(n, left), "adhoc", None, reason.strip())
+        if not got:
+            raise Refused(f"The token bank is full ({self.cfg.bank_cap}).")
+        return got
+
+    # --- sessions -------------------------------------------------------------
+    def active_sessions(self, now: float) -> dict[str, sqlite3.Row]:
+        rows = self.con.execute(
+            "SELECT * FROM sessions WHERE start_ts<=? AND end_ts>? AND closed=0 ORDER BY end_ts", (now, now))
+        return {r["device"]: r for r in rows}
+
+    @locked
+    def unlock(self, now: float, reason: str, devices: list[str] | None = None, via: str = "cli") -> dict:
+        if not reason or len(reason.strip()) < 3:
+            raise Refused("Give a reason for unlocking.")
+        if self.in_quiet_hours(now):
+            raise Refused(f"Quiet hours ({self.cfg.quiet_start:%H:%M}–{self.cfg.quiet_end:%H:%M}): no unlocking now.")
+        targets = devices or list(self.cfg.active_devices)
+        unknown = [d for d in targets if d not in self.cfg.active_devices]
+        if unknown:
+            raise Refused(f"Unknown or not set up: {', '.join(unknown)}. Devices: {', '.join(self.cfg.active_devices)}")
+        bal = self.balance(now)
+        if bal["total"] <= 0:
+            raise Refused("No tokens left. Earn one with a quest.")
+        pool = "free" if bal["free"] > 0 else "earned"
+        active = self.active_sessions(now)
+        length = self.cfg.token_minutes * 60
+        ends = {}
+        for d in targets:
+            start = active[d]["end_ts"] if d in active else now  # extends a running session
+            end = int(start + length)
+            if self.in_quiet_hours(end - 1) and not self.in_quiet_hours(now):
+                end = int(self._quiet_start_ts(now))  # cut off at the start of quiet hours
+            cur = self.con.execute(
+                "INSERT INTO sessions(device, start_ts, end_ts, reason, via) VALUES (?,?,?,?,?)",
+                (d, int(start), end, reason.strip(), via))
+            ends[d] = end
+            sid = cur.lastrowid
+        self._add(now, pool, -1, "spend", str(sid), f"{','.join(targets)}: {reason.strip()}")
+        until = max(ends.values())
+        notify(self.cfg, f"🔓 Unlocked {', '.join(targets)} until {self.local(until):%H:%M} — {reason.strip()}")
+        self.sync(now)
+        return {"devices": targets, "until": self.local(until).strftime("%H:%M"), "pool": pool,
+                "balance": self.balance(now)}
+
+    def _quiet_start_ts(self, now: float) -> float:
+        d = self.local(now)
+        qs = d.replace(hour=self.cfg.quiet_start.hour, minute=self.cfg.quiet_start.minute, second=0, microsecond=0)
+        if qs <= d:
+            qs += timedelta(days=1)
+        return qs.timestamp()
+
+    @locked
+    def lock_now(self, now: float, devices: list[str] | None = None) -> list[str]:
+        targets = devices or list(self.cfg.devices)
+        locked = []
+        for d, row in self.active_sessions(now).items():
+            if d in targets:
+                self.con.execute("UPDATE sessions SET end_ts=?, closed=1 WHERE id=?", (int(now), row["id"]))
+                locked.append(d)
+        # Sessions queued after the current one (from extending) go too.
+        self.con.execute(f"UPDATE sessions SET closed=1 WHERE start_ts>? AND device IN ({','.join('?' * len(targets))})",
+                         (now, *targets))
+        self.sync(now)
+        return locked
+
+    # --- enforcement ------------------------------------------------------------
+    def desired_state(self, now: float) -> dict[str, bool]:
+        """device -> True if it should be blocked right now."""
+        open_all = self.free_window(now) is not None
+        active = self.active_sessions(now)
+        return {d: not (open_all or d in active) for d in self.cfg.active_devices}
+
+    def managed_rules(self, state: dict[str, bool]) -> list[str]:
+        rules = []
+        for d, blocked in state.items():
+            if blocked:
+                rules += [f"||{dom}^$client='{CLIENT_PREFIX}{d}'" for dom in self.cfg.domains]
+        return rules
+
+    def sync(self, now: float) -> dict[str, bool]:
+        state = self.desired_state(now)
+        if not self.adguard:
+            return state
+        for d, blocked in state.items():
+            if self.adguard.ensure_client(d, self.cfg.devices[d], self.cfg.services if blocked else []):
+                log.info("%s: %s", d, "blocked" if blocked else "unblocked")
+        self.adguard.set_managed_rules(self.managed_rules(state))
+        return state
+
+    @locked
+    def tick(self, now: float) -> None:
+        """Run every ~20 s: warnings, session ends, git tokens, then push the state to AdGuard."""
+        for d, row in self.active_sessions(now).items():
+            left = row["end_ts"] - now
+            if left <= 300 and not row["warned"]:
+                self.con.execute("UPDATE sessions SET warned=1 WHERE id=?", (row["id"],))
+                notify(self.cfg, f"⏳ {d}: 5 minutes left")
+        ended = self.con.execute("SELECT * FROM sessions WHERE end_ts<=? AND closed=0", (now,)).fetchall()
+        for row in ended:
+            self.con.execute("UPDATE sessions SET closed=1 WHERE id=?", (row["id"],))
+        if ended and not self.active_sessions(now):
+            notify(self.cfg, "🔒 Locked again")
+        self.check_git(now)
+        self.sync(now)
+
+    # --- earning from git -------------------------------------------------------
+    def check_git(self, now: float) -> int:
+        if not self.cfg.git_enabled or self.earned_today(now, "git"):
+            return 0
+        since = datetime.fromtimestamp(self.day_start(now), self.cfg.tz).isoformat()
+        for pattern in self.cfg.git_repos:
+            for repo in sorted(glob.glob(os.path.expanduser(pattern))):
+                if not os.path.isdir(os.path.join(repo, ".git")):
+                    continue
+                try:
+                    email = subprocess.run(["git", "-C", repo, "config", "user.email"],
+                                           capture_output=True, text=True, timeout=10).stdout.strip()
+                    if not email:
+                        continue
+                    out = subprocess.run(["git", "-C", repo, "log", "--all", f"--since={since}",
+                                          f"--author={email}", "--format=%h"],
+                                         capture_output=True, text=True, timeout=10).stdout.split()
+                except (subprocess.SubprocessError, OSError):
+                    continue
+                if out:
+                    name = os.path.basename(repo.rstrip("/"))
+                    return self.earn(now, self.cfg.git_tokens, "git", name, f"committed to {name} today")
+        return 0
+
+
+def run_loop(guard: Guard, interval: float = 20, stop=None) -> None:
+    from . import usage
+    last_ingest = 0.0
+    while not (stop and stop.is_set()):
+        now = time.time()
+        try:
+            guard.tick(now)
+            if now - last_ingest > 120:
+                usage.ingest_dns(guard)
+                last_ingest = now
+        except Exception as e:  # keep enforcing even if one round fails (e.g. AdGuard restarting)
+            log.warning("tick failed: %r", e)
+        if stop:
+            stop.wait(interval)
+        else:
+            time.sleep(interval)

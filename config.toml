@@ -1,0 +1,92 @@
+# focus-guard settings. Secrets live in .env, not here.
+timezone = "Europe/Oslo"
+
+[server]
+# Only the Tailscale address: nobody on the home LAN can reach this.
+host = "100.107.143.11"
+port = 8787
+# Tailscale name, for when Claude reaches the MCP endpoint through Tailscale Funnel.
+public_host = "homeserverthijs.tailee828e.ts.net"
+# Allow unlocking from the web page (needs a written reason). false = only via Claude or the CLI.
+web_unlock = true
+
+[adguard]
+url = "http://100.107.143.11:3000"
+# Where AdGuard Home's setup wizard listens on first start (bootstrap configures it automatically).
+install_url = "http://127.0.0.1:3000"
+dns_ip = "100.107.143.11"
+
+[tokens]
+daily = 3          # free tokens each day; unused ones expire at midnight
+minutes = 30       # what one token buys
+bank_cap = 6       # earned tokens carry over between days, up to this many
+adhoc_daily_cap = 3  # tokens Claude may grant per day for activities not listed as quests
+
+# No unlocking at all during these hours (a session that is running when they start still ends normally).
+[quiet_hours]
+start = "23:30"
+end = "06:00"
+
+# My devices. Anyone else's devices are never touched.
+[devices.macbook]
+ip = "100.71.146.49"
+
+[devices.iphone]
+ip = ""   # fill in once the iPhone is on the tailnet
+
+[block]
+# AdGuard Home blocked-service ids (see AdGuard → Filters → Blocked services).
+services = [
+  "youtube", "reddit", "instagram", "tiktok", "facebook", "twitter",
+  "twitch", "netflix", "9gag", "tumblr", "pinterest", "snapchat", "discord",
+]
+# Extra domains AdGuard has no service for (e.g. news sites). Blocked the same way.
+domains = ["nu.nl", "vg.no", "dagbladet.no", "news.ycombinator.com"]
+
+# Times when everything is open without spending tokens. Days: mon..sun.
+# [[free_windows]]
+# days = ["sat", "sun"]
+# start = "19:00"
+# end = "21:00"
+
+[earn.git]
+# One token on a day you commit to any of these repos (author = the repo's git user.email).
+enabled = true
+tokens = 1
+repos = ["~/personal_finance", "~/projects/*"]
+
+# Quests: things I keep postponing. Claude checks the proof before granting.
+[[quests]]
+id = "workout"
+name = "Work out (run, gym, ride)"
+tokens = 1
+proof = "A Strava activity from today, or a clear description of the workout."
+repeatable = "daily"
+
+[[quests]]
+id = "deep-work"
+name = "90 minutes of focused work without distractions"
+tokens = 1
+proof = "What was worked on and what came out of it."
+repeatable = "daily"
+
+[[quests]]
+id = "admin"
+name = "Clear a postponed admin task (taxes, bills, email, appointments)"
+tokens = 1
+proof = "Which task, and that it is actually done, not started."
+repeatable = "always"
+
+[[quests]]
+id = "chores"
+name = "Clean / tidy for 30 minutes"
+tokens = 1
+proof = "What got done."
+repeatable = "daily"
+
+[[quests]]
+id = "read"
+name = "Read a book for 30 minutes"
+tokens = 1
+proof = "What was read."
+repeatable = "daily"

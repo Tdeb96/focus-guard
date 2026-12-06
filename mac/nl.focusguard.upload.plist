@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Runs upload_history.py every 15 minutes. Install: see mac/README in the main README (Mac setup). -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>nl.focusguard.upload</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>__HOME__/.focus-guard/upload_history.py</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>FOCUS_UPLOAD_KEY</key><string>__UPLOAD_KEY__</string>
+  </dict>
+  <key>StartInterval</key><integer>900</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>/tmp/focusguard-upload.log</string>
+</dict>
+</plist>
