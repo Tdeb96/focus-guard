@@ -123,7 +123,7 @@ def parse_time(s: str) -> float:
 
 
 def install(install_url: str, ip: str, user: str, password: str,
-            transport: httpx.BaseTransport | None = None) -> bool:
+            transport: httpx.BaseTransport | None = None, web_port: int = 3080) -> bool:
     """Run the first-start wizard via its API. Returns False if AdGuard is already set up."""
     http = httpx.Client(base_url=install_url, timeout=15, transport=transport)
     try:
@@ -133,7 +133,8 @@ def install(install_url: str, ip: str, user: str, password: str,
     if r.status_code != 200:
         return False
     r = http.post("/control/install/configure", json={
-        "web": {"ip": ip, "port": 3000},
+        # Not 3000: the wizard itself listens there, and AdGuard refuses a port that is in use.
+        "web": {"ip": ip, "port": web_port},
         "dns": {"ip": ip, "port": 53},
         "username": user,
         "password": password,

@@ -6,6 +6,8 @@ import json
 import logging
 import time
 
+import httpx
+
 from . import config, db, usage
 from .adguard import AdGuard, install
 from .core import Guard, Refused
@@ -24,7 +26,8 @@ def bootstrap(guard: Guard, wait: float = 0) -> str:
     cfg = guard.cfg
     deadline = time.time() + wait
     while True:
-        if install(cfg.adguard_install_url, cfg.adguard_dns_ip, cfg.adguard_user, cfg.adguard_password):
+        port = httpx.URL(cfg.adguard_url).port or 80
+        if install(cfg.adguard_install_url, cfg.adguard_dns_ip, cfg.adguard_user, cfg.adguard_password, web_port=port):
             log.info("AdGuard Home: setup wizard completed")
             time.sleep(3)
         try:

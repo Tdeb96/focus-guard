@@ -11,7 +11,7 @@ public_host = "homeserverthijs.tailee828e.ts.net"
 web_unlock = true
 
 [adguard]
-url = "http://100.107.143.11:3000"
+url = "http://100.107.143.11:3080"
 # Where AdGuard Home's setup wizard listens on first start (bootstrap configures it automatically).
 install_url = "http://127.0.0.1:3000"
 dns_ip = "100.107.143.11"
