@@ -32,7 +32,7 @@ end = "06:00"
 ip = "100.71.146.49"
 
 [devices.iphone]
-ip = ""   # fill in once the iPhone is on the tailnet
+ip = "100.64.100.58"
 
 [block]
 # AdGuard Home blocked-service ids (see AdGuard → Filters → Blocked services).
