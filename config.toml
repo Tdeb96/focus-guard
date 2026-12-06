@@ -38,7 +38,7 @@ ip = "100.64.100.58"
 # AdGuard Home blocked-service ids (see AdGuard → Filters → Blocked services).
 services = [
   "youtube", "reddit", "instagram", "tiktok", "facebook", "twitter",
-  "twitch", "netflix", "9gag", "tumblr", "pinterest", "snapchat", "discord",
+  "twitch", "netflix", "9gag", "tumblr", "pinterest", "discord",
 ]
 # Extra domains AdGuard has no service for (e.g. news sites). Blocked the same way.
 domains = ["nu.nl", "vg.no", "dagbladet.no", "news.ycombinator.com"]
