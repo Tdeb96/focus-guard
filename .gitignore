@@ -1,0 +1,4 @@
+adguard/work/
+adguard/conf/
+.env
+*.db

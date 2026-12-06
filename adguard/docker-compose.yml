@@ -1,0 +1,16 @@
+# AdGuard Home: the DNS filter for my own devices only.
+# Host networking so it sees each device's real Tailscale IP (needed for per-device rules).
+# In the setup wizard, bind DNS and the web UI to the tailscale0 interface (100.107.143.11),
+# NOT "all interfaces": port 53 on 127.0.0.53 (systemd-resolved) and 192.168.122.1 (libvirt) is taken,
+# and nothing on the home LAN should be able to use this.
+services:
+  adguardhome:
+    container_name: adguardhome
+    image: adguard/adguardhome:v0.107.80
+    network_mode: host
+    volumes:
+      - ./work:/opt/adguardhome/work
+      - ./conf:/opt/adguardhome/conf
+    environment:
+      - TZ=Europe/Oslo
+    restart: unless-stopped
