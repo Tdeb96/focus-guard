@@ -28,6 +28,7 @@ def service_domains(guard) -> dict[str, str]:
                 if m:
                     _service_cache[m.group(1)] = sid
     out = dict(_service_cache)
+    out.update(guard.cfg.track_extra)
     for d in guard.cfg.domains:
         out.setdefault(d, d)
     return out
@@ -41,6 +42,18 @@ def classify(domain: str, mapping: dict[str, str]) -> str | None:
         if hit:
             return hit
     return None
+
+
+def is_focus_block(entry: dict) -> bool:
+    """Blocked by focus-guard (a blocked service or my own domain rules), not by an ad list.
+    An app whose trackers the ad list blocks is still being used, so that counts as usage."""
+    reason = str(entry.get("reason", ""))
+    if reason == "FilteredBlockedService":
+        return True
+    if reason == "FilteredBlackList":
+        return any(r.get("filter_list_id") == 0 and "$client=" in r.get("text", "")
+                   for r in entry.get("rules") or [])
+    return False
 
 
 def ingest_dns(guard) -> int:
@@ -60,7 +73,7 @@ def ingest_dns(guard) -> int:
         svc = classify(e.get("question", {}).get("name", ""), mapping)
         if not svc:
             continue
-        blocked = 1 if str(e.get("reason", "")).startswith("Filtered") else 0
+        blocked = 1 if is_focus_block(e) else 0
         rows.append((device, int(t // 60 * 60), svc, blocked))
     before = con.total_changes
     con.executemany("INSERT OR IGNORE INTO dns_minutes VALUES (?,?,?,?)", rows)

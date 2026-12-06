@@ -199,8 +199,14 @@ def test_dns_usage_and_browser_report(env):
     q("2026-12-07T10:01:10+01:00", "100.71.146.49", "i.ytimg.com")          # not in the service list
     q("2026-12-07T10:02:00+01:00", "100.80.0.2", "old.reddit.com", "FilteredBlockedService")
     q("2026-12-07T10:03:00+01:00", "100.99.9.9", "youtube.com")            # someone else: ignored
-    q("2026-12-07T10:04:00+01:00", "100.71.146.49", "nu.nl")
-    assert usage.ingest_dns(g) == 3
+    fake.querylog.append({"time": "2026-12-07T10:04:00+01:00", "client": "100.71.146.49",
+                          "question": {"name": "nu.nl"}, "reason": "FilteredBlackList",
+                          "rules": [{"text": "||nu.nl^$client='focus-macbook'", "filter_list_id": 0}]})
+    # an app's tracker blocked by an ad list: still counts as using the app
+    fake.querylog.append({"time": "2026-12-07T10:04:30+01:00", "client": "100.80.0.2",
+                          "question": {"name": "app-analytics.reddit.com"}, "reason": "FilteredBlackList",
+                          "rules": [{"text": "||app-analytics.reddit.com^", "filter_list_id": 1}]})
+    assert usage.ingest_dns(g) == 4
     fake.querylog.append({"time": "2026-12-07T10:05:00+01:00", "client": "100.71.146.49",
                           "question": {"name": "youtube.com"}, "reason": ""})
     assert usage.ingest_dns(g) == 1  # only the new entry
@@ -211,8 +217,9 @@ def test_dns_usage_and_browser_report(env):
         {"ts": ts("2026-12-07T09:30"), "domain": "youtube.com"},
     ])
     rep = usage.report(g, days=2, now=NOON)["2026-12-07"]
-    assert rep["dns_minutes"]["macbook"] == {"youtube": 2, "nu.nl": 1}
-    assert rep["blocked_attempts"] == {"reddit": 1}
+    assert rep["dns_minutes"]["macbook"] == {"youtube": 2}
+    assert rep["dns_minutes"]["iphone"] == {"reddit": 1}
+    assert rep["blocked_attempts"] == {"reddit": 1, "nu.nl": 1}
     assert rep["browser_minutes"] == {"youtube": 4, "github.com": 5}
     assert "youtube ~2m" in usage.summary_text({"2026-12-07": rep})
 

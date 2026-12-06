@@ -57,6 +57,10 @@ allow = []
 # Tailnet devices that aren't mine (the server itself also uses this DNS): no filtering at all.
 exempt = { homeserver = "100.107.143.11" }
 
+# Usage tracking: extra domains for an app, on top of AdGuard's own service lists.
+[track]
+extra = { "sc-gw.com" = "snapchat" }
+
 # Times when everything is open without spending tokens. Days: mon..sun.
 # [[free_windows]]
 # days = ["sat", "sun"]

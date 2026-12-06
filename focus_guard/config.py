@@ -63,6 +63,7 @@ class Config:
     adblock_lists: list[dict]
     adblock_allow: list[str]
     exempt: dict[str, str]
+    track_extra: dict[str, str]
     free_windows: list[Window]
     git_enabled: bool
     git_tokens: int
@@ -115,6 +116,7 @@ def load(path: Path | None = None, env: Path | None = None) -> Config:
         adblock_lists=list(raw.get("adblock", {}).get("lists", [])),
         adblock_allow=list(raw.get("adblock", {}).get("allow", [])),
         exempt=dict(raw.get("adblock", {}).get("exempt", {})),
+        track_extra=dict(raw.get("track", {}).get("extra", {})),
         free_windows=[
             Window([DAYS.index(d) for d in w["days"]], _hm(w["start"]), _hm(w["end"]))
             for w in raw.get("free_windows", [])
