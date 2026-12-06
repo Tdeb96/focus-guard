@@ -89,6 +89,40 @@ class AdGuard:
             "enabled": True, "interval": 90 * 24 * 3600 * 1000, "anonymize_client_ip": False, "ignored": [],
         }, method="PUT")
 
+    def ensure_filter_lists(self, lists: list[dict]) -> list[str]:
+        """Add or enable the given block lists. Lists not mentioned are left as they are."""
+        have = {f["url"]: f for f in self._get("filtering/status").get("filters") or []}
+        changed = []
+        for lst in lists:
+            f = have.get(lst["url"])
+            if f is None:
+                self._post("filtering/add_url", {"name": lst["name"], "url": lst["url"], "whitelist": False})
+                changed.append(lst["name"])
+            elif not f["enabled"]:
+                self._post("filtering/set_url", {"url": lst["url"], "whitelist": False,
+                                                 "data": {"name": f["name"], "url": lst["url"], "enabled": True}})
+                changed.append(lst["name"])
+        return changed
+
+    def ensure_exempt_client(self, name: str, ip: str) -> bool:
+        """A tailnet device that isn't mine: no filtering, no blocked services."""
+        body = {
+            "name": name, "ids": [ip], "use_global_settings": False, "filtering_enabled": False,
+            "parental_enabled": False, "safebrowsing_enabled": False, "safesearch": {"enabled": False},
+            "use_global_blocked_services": False, "blocked_services": [],
+            "blocked_services_schedule": {"time_zone": "Local"}, "upstreams": [], "tags": [],
+            "ignore_querylog": False, "ignore_statistics": False,
+        }
+        existing = self.clients().get(name)
+        if existing is None:
+            self._post("clients/add", body)
+            return True
+        if (existing.get("ids") == [ip] and existing.get("filtering_enabled") is False
+                and existing.get("use_global_settings") is False):
+            return False
+        self._post("clients/update", {"name": name, "data": {**existing, **body}})
+        return True
+
     def service_rules(self) -> dict[str, list[str]]:
         """Blocked-service id -> its rules (e.g. '||youtube.com^')."""
         return {s["id"]: s.get("rules") or [] for s in self._get("blocked_services/all")["blocked_services"]}

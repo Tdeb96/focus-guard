@@ -191,7 +191,7 @@ class Guard:
         return {d: not (open_all or d in active) for d in self.cfg.active_devices}
 
     def managed_rules(self, state: dict[str, bool]) -> list[str]:
-        rules = []
+        rules = [f"@@||{dom}^" for dom in self.cfg.adblock_allow]
         for d, blocked in state.items():
             # Always, even while unlocked. NXDOMAIN (not 0.0.0.0) is what makes Apple devices
             # switch iCloud Private Relay off for this network instead of routing DNS around us.
@@ -199,6 +199,16 @@ class Guard:
             if blocked:
                 rules += [f"||{dom}^$client='{CLIENT_PREFIX}{d}'" for dom in self.cfg.domains]
         return rules
+
+    def configure_filtering(self) -> None:
+        """Ad block lists and exempt devices; run at start-up."""
+        if not self.adguard:
+            return
+        for name in self.adguard.ensure_filter_lists(self.cfg.adblock_lists):
+            log.info("block list enabled: %s", name)
+        for name, ip in self.cfg.exempt.items():
+            if self.adguard.ensure_exempt_client(name, ip):
+                log.info("exempt from filtering: %s", name)
 
     def sync(self, now: float) -> dict[str, bool]:
         state = self.desired_state(now)

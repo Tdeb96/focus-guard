@@ -13,6 +13,8 @@ over Tailscale. Nobody else in the house is affected: their DNS never touches th
   instructions to act as the gatekeeper. From the phone: Claude app → Code → the home server session.
 - **Time overview:** DNS activity per device per service, blocked attempts, and the Mac's browser
   history going back up to a year. Web page at http://100.107.143.11:8787 (tailnet only).
+- **Ad and tracker blocking** on my devices, always on: AdGuard DNS filter + HaGeZi Multi NORMAL.
+  Fix a false positive with `[adblock] allow` in `config.toml`. The server itself is exempt.
 - **Telegram:** unlocked / 5 minutes left / locked again / token earned (same bot as the finance app).
 
 ```

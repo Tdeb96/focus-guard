@@ -46,6 +46,17 @@ domains = ["nu.nl", "vg.no", "dagbladet.no", "news.ycombinator.com"]
 # iCloud Private Relay on this network, which would otherwise send Safari's DNS around the filter.
 always_nxdomain = ["mask.icloud.com", "mask-h2.icloud.com"]
 
+# Ad and tracker blocking for my devices, always on (also while unlocked).
+[adblock]
+lists = [
+  { name = "AdGuard DNS filter", url = "https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt" },
+  { name = "HaGeZi Multi NORMAL", url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt" },
+]
+# Domains to let through if a list breaks something.
+allow = []
+# Tailnet devices that aren't mine (the server itself also uses this DNS): no filtering at all.
+exempt = { homeserver = "100.107.143.11" }
+
 # Times when everything is open without spending tokens. Days: mon..sun.
 # [[free_windows]]
 # days = ["sat", "sun"]

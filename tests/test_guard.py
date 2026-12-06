@@ -24,6 +24,7 @@ class FakeAdGuard:
     def __init__(self):
         self.clients = {}
         self.user_rules = ["||ads.example^"]
+        self.filters = {"https://f1": {"url": "https://f1", "name": "AdGuard DNS filter", "enabled": False}}
         self.querylog = []
         self.dns_config = {}
         self.installed = False
@@ -51,7 +52,14 @@ class FakeAdGuard:
             self.clients[body["data"]["name"]] = body["data"]
             return httpx.Response(200)
         if path == "/control/filtering/status":
-            return httpx.Response(200, json={"enabled": True, "user_rules": self.user_rules})
+            return httpx.Response(200, json={"enabled": True, "user_rules": self.user_rules,
+                                             "filters": list(self.filters.values())})
+        if path == "/control/filtering/add_url":
+            self.filters[body["url"]] = {"url": body["url"], "name": body["name"], "enabled": True}
+            return httpx.Response(200)
+        if path == "/control/filtering/set_url":
+            self.filters[body["url"]].update(body["data"])
+            return httpx.Response(200)
         if path == "/control/filtering/set_rules":
             self.user_rules = body["rules"]
             return httpx.Response(200)
@@ -257,3 +265,18 @@ def test_web_and_mcp(env):
                          "params": {"name": "unlock", "arguments": {"reason": "one video before dinner"}}})
         assert r.status_code == 200, r.text
         assert fake.clients["focus-macbook"]["blocked_services"] == []
+
+
+def test_adblock_and_exempt(env):
+    g, fake = env
+    g.cfg.adblock_lists = [{"name": "AdGuard DNS filter", "url": "https://f1"}, {"name": "HaGeZi", "url": "https://h"}]
+    g.cfg.exempt = {"homeserver": "100.107.143.11"}
+    g.cfg.adblock_allow = ["fine.example"]
+    g.configure_filtering()
+    assert all(f["enabled"] for f in fake.filters.values()) and len(fake.filters) == 2
+    assert fake.clients["homeserver"]["filtering_enabled"] is False
+    calls = len(fake.calls)
+    g.configure_filtering()  # nothing changes the second time
+    assert not [c for c in fake.calls[calls:] if c[0] == "POST"]
+    g.sync(NOON)
+    assert "@@||fine.example^" in fake.user_rules

@@ -38,6 +38,7 @@ def bootstrap(guard: Guard, wait: float = 0) -> str:
                 return f"AdGuard Home not reachable at {cfg.adguard_url}: {e}"
             time.sleep(15)
     guard.adguard.configure_defaults()
+    guard.configure_filtering()
     guard.sync(time.time())
     return "AdGuard Home configured and devices synced"
 
