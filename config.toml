@@ -41,7 +41,7 @@ services = [
   "twitch", "netflix", "9gag", "tumblr", "pinterest", "discord",
 ]
 # Extra domains AdGuard has no service for (e.g. news sites). Blocked the same way.
-domains = ["nu.nl", "vg.no", "dagbladet.no", "news.ycombinator.com"]
+domains = ["nu.nl"]
 # Blocked at all times, answered with "doesn't exist": tells my Mac and iPhone to turn off
 # iCloud Private Relay on this network, which would otherwise send Safari's DNS around the filter.
 always_nxdomain = ["mask.icloud.com", "mask-h2.icloud.com"]
