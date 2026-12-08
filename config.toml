@@ -34,10 +34,6 @@ ip = "100.71.146.49"
 [devices.iphone]
 ip = "100.64.100.58"
 
-# Work laptop: blocks inside Firefox with the Focus Guard add-on (firefox-addon/); not on Tailscale, never
-# in AdGuard. The add-on only fetches its state with a secret key (.env ADDON_KEY_WORKLAPTOP).
-[devices.worklaptop]
-addon = true
 
 [block]
 # AdGuard Home blocked-service ids (see AdGuard → Filters → Blocked services).
