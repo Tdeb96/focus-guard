@@ -76,6 +76,8 @@ def create_app(guard: Guard, run_background: bool = True, bootstrap=None) -> Fas
         device = next((d for d, k in cfg.addon_keys.items() if k and len(k) >= 24 and hmac.compare_digest(k, key)), None)
         if not device:
             return JSONResponse({"detail": "not found"}, 404)
+        from . import db as _db
+        _db.kv_set(guard.con, f"addon_seen:{device}", str(int(time.time())))   # when it last checked in — nothing else
         return JSONResponse(guard.addon_state(device, time.time()), headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"})
 
     @app.get("/api/status")
@@ -86,6 +88,9 @@ def create_app(guard: Guard, run_background: bool = True, bootstrap=None) -> Fas
             "unlocked_until": {d: r["end_ts"] for d, r in guard.active_sessions(now).items()},
             "blocked": guard.desired_state(now),
             "quiet_hours": guard.in_quiet_hours(now),
+            "addon_seen": {d: int(guard.con.execute("SELECT v FROM kv WHERE k=?", (f"addon_seen:{d}",)).fetchone()[0])
+                           for d in cfg.addon_keys
+                           if guard.con.execute("SELECT 1 FROM kv WHERE k=?", (f"addon_seen:{d}",)).fetchone()},
         }
 
     @app.post("/api/unlock")
