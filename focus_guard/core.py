@@ -183,6 +183,46 @@ class Guard:
         self.sync(now)
         return locked
 
+    # --- the browser add-on ------------------------------------------------------
+    _domains_cache: tuple[float, list[str]] = (0.0, [])
+
+    def blocked_domains(self, now: float) -> list[str]:
+        """Every domain behind the blocked services, plus the extra domains (for the add-on to match locally)."""
+        ts, doms = self._domains_cache
+        if now - ts > 3600 or not doms:
+            found = set(self.cfg.domains)
+            if self.adguard:
+                try:
+                    rules = self.adguard.service_rules()
+                    for svc in self.cfg.services:
+                        for r in rules.get(svc, []):
+                            r = r.strip()
+                            if r.startswith("||") and r.endswith("^") and "$" not in r and "*" not in r:
+                                found.add(r[2:-1])
+                except Exception:  # noqa: BLE001 — keep the last list
+                    if doms:
+                        return doms
+            doms = sorted(found)
+            self._domains_cache = (now, doms)
+        return doms
+
+    def addon_state(self, device: str, now: float) -> dict:
+        """What the add-on needs: is it open, until when, and which domains to block. Nothing else."""
+        open_until = None
+        fw = self.free_window(now)
+        if fw is not None:   # a free window: open until it ends
+            d = self.local(now)
+            end = d.replace(hour=fw.end.hour, minute=fw.end.minute, second=0, microsecond=0)
+            if end <= d:
+                end += timedelta(days=1)
+            open_until = int(end.timestamp())
+        row = self.active_sessions(now).get(device)
+        if row:
+            open_until = max(open_until or 0, int(row["end_ts"]))
+        bal = self.balance(now)
+        return {"device": device, "now": int(now), "open_until": open_until, "quiet_hours": self.in_quiet_hours(now),
+                "tokens": bal["total"], "token_minutes": self.cfg.token_minutes, "domains": self.blocked_domains(now)}
+
     # --- enforcement ------------------------------------------------------------
     def desired_state(self, now: float) -> dict[str, bool]:
         """device -> True if it should be blocked right now."""
@@ -193,6 +233,8 @@ class Guard:
     def managed_rules(self, state: dict[str, bool]) -> list[str]:
         rules = [f"@@||{dom}^" for dom in self.cfg.adblock_allow]
         for d, blocked in state.items():
+            if self.cfg.devices.get(d) == "addon":
+                continue
             # Always, even while unlocked. NXDOMAIN (not 0.0.0.0) is what makes Apple devices
             # switch iCloud Private Relay off for this network instead of routing DNS around us.
             rules += [f"||{dom}^$client='{CLIENT_PREFIX}{d}',dnsrewrite=NXDOMAIN" for dom in self.cfg.always_nxdomain]
@@ -215,6 +257,8 @@ class Guard:
         if not self.adguard:
             return state
         for d, blocked in state.items():
+            if self.cfg.devices[d] == "addon":
+                continue   # blocks in the browser itself (add-on), not through AdGuard
             if self.adguard.ensure_client(d, self.cfg.devices[d], self.cfg.services if blocked else []):
                 log.info("%s: %s", d, "blocked" if blocked else "unblocked")
         self.adguard.set_managed_rules(self.managed_rules(state))

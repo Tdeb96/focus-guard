@@ -6,3 +6,4 @@ data/
 __pycache__/
 .venv/
 .pytest_cache/
+focus-guard-firefox.zip

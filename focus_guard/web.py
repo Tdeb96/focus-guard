@@ -63,9 +63,20 @@ def create_app(guard: Guard, run_background: bool = True, bootstrap=None) -> Fas
             request.scope["path"] = path[len(prefix):]
             if not request.scope["path"].startswith("/mcp"):
                 return JSONResponse({"detail": "not found"}, 404)
+        elif path.startswith("/a/") and path.endswith("/state") and request.method == "GET":
+            pass   # the add-on's state, behind its secret key (checked in the route)
         elif from_funnel:
             return JSONResponse({"detail": "not found"}, 404)
         return await call_next(request)
+
+    @app.get("/a/{key}/state")
+    def addon_state(key: str):
+        """For the Firefox add-on: read-only, one device, only with its secret key."""
+        import hmac
+        device = next((d for d, k in cfg.addon_keys.items() if k and len(k) >= 24 and hmac.compare_digest(k, key)), None)
+        if not device:
+            return JSONResponse({"detail": "not found"}, 404)
+        return JSONResponse(guard.addon_state(device, time.time()), headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"})
 
     @app.get("/api/status")
     def api_status():

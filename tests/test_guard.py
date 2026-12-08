@@ -287,3 +287,30 @@ def test_adblock_and_exempt(env):
     assert not [c for c in fake.calls[calls:] if c[0] == "POST"]
     g.sync(NOON)
     assert "@@||fine.example^" in fake.user_rules
+
+
+def test_addon_device_blocks_in_the_browser_not_adguard(env):
+    g, fake = env
+    g.cfg.devices["worklaptop"] = "addon"
+    g.cfg.addon_keys = {"worklaptop": "k" * 32}
+    g.sync(NOON)
+    assert "focus-worklaptop" not in fake.clients                      # never pushed to AdGuard
+    assert not any("worklaptop" in r for r in fake.user_rules)
+    st = g.addon_state("worklaptop", NOON)
+    assert st["open_until"] is None and "nu.nl" in st["domains"]        # locked; the extra domains are in the list
+    assert set(st) == {"device", "now", "open_until", "quiet_hours", "tokens", "token_minutes", "domains"}   # nothing else leaves
+    g.unlock(NOON, "lunch break video", devices=["worklaptop"], via="test")
+    assert g.addon_state("worklaptop", NOON + 60)["open_until"] == int(NOON + 30 * 60)
+    assert g.addon_state("worklaptop", NOON + 31 * 60)["open_until"] is None
+
+
+def test_addon_state_endpoint_needs_the_key(env):
+    from fastapi.testclient import TestClient
+    from focus_guard.web import create_app
+    g, _ = env
+    g.cfg.devices["worklaptop"] = "addon"
+    g.cfg.addon_keys = {"worklaptop": "a" * 32}
+    c = TestClient(create_app(g, run_background=False))
+    assert c.get("/a/" + "b" * 32 + "/state").status_code == 404
+    assert c.get("/a/" + "a" * 32 + "/state", headers={"Tailscale-Funnel-Request": "?1"}).json()["device"] == "worklaptop"
+    assert c.get("/api/status", headers={"Tailscale-Funnel-Request": "?1"}).status_code == 404   # the rest stays off the internet

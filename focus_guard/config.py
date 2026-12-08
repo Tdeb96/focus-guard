@@ -74,11 +74,12 @@ class Config:
     telegram_token: str
     telegram_chat: str
     upload_key: str
+    addon_keys: dict[str, str] = field(default_factory=dict)   # add-on device -> its secret key (.env ADDON_KEY_<NAME>)
     raw: dict = field(default_factory=dict)
 
     def device_by_ip(self, ip: str) -> str | None:
         for name, dip in self.devices.items():
-            if dip and dip == ip:
+            if dip and dip != "addon" and dip == ip:
                 return name
         return None
 
@@ -109,7 +110,9 @@ def load(path: Path | None = None, env: Path | None = None) -> Config:
         adhoc_daily_cap=int(tok.get("adhoc_daily_cap", 3)),
         quiet_start=_hm(quiet["start"]) if quiet.get("start") else None,
         quiet_end=_hm(quiet["end"]) if quiet.get("end") else None,
-        devices={n: d.get("ip", "") for n, d in raw.get("devices", {}).items()},
+        # a device with `addon = true` is a browser with the Focus Guard add-on (no IP: it blocks locally)
+        devices={n: ("addon" if d.get("addon") else d.get("ip", "")) for n, d in raw.get("devices", {}).items()},
+        addon_keys={n: os.getenv(f"ADDON_KEY_{n.upper()}", "") for n, d in raw.get("devices", {}).items() if d.get("addon")},
         services=list(blk.get("services", [])),
         domains=list(blk.get("domains", [])),
         always_nxdomain=list(blk.get("always_nxdomain", [])),

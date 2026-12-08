@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Focus Guard setup</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<canvas id="backdrop" aria-hidden="true"></canvas>
+<div class="card">
+  <div class="k">Focus Guard · setup</div>
+  <h1>Connect this browser</h1>
+  <p>Paste the connection link for this device. The add-on only ever asks that link whether this browser is unlocked; it never sends the sites you visit.</p>
+  <input id="link" placeholder="https://…/focus/a/…/state" spellcheck="false" autocomplete="off">
+  <div class="row"><button class="primary" id="save">Connect</button></div>
+  <div class="msg" id="msg"></div>
+</div>
+<script src="backdrop.js"></script>
+<script src="setup.js"></script>
+</body></html>
