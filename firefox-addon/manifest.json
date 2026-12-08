@@ -1,11 +1,38 @@
 {
   "manifest_version": 2,
   "name": "Focus Guard",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Blocks distracting sites until you unlock them with a Focus Guard token. Sends no browsing data: it only asks your own server whether this browser is unlocked.",
-  "browser_specific_settings": { "gecko": { "id": "focus-guard@home.server", "strict_min_version": "115.0" } },
-  "permissions": ["webRequest", "webRequestBlocking", "storage", "alarms", "tabs", "<all_urls>"],
-  "background": { "scripts": ["background.js"] },
-  "options_ui": { "page": "setup.html", "open_in_tab": true },
-  "icons": { "48": "icon.svg", "96": "icon.svg" }
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "focus-guard@home.server",
+      "strict_min_version": "115.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "storage",
+    "alarms",
+    "tabs",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "options_ui": {
+    "page": "setup.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "48": "icon.svg",
+    "96": "icon.svg"
+  }
 }
