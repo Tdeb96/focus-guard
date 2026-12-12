@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import glob
+import json
 import logging
 import os
 import sqlite3
@@ -128,10 +129,23 @@ class Guard:
             "SELECT * FROM sessions WHERE start_ts<=? AND end_ts>? AND closed=0 ORDER BY end_ts", (now, now))
         return {r["device"]: r for r in rows}
 
+    @property
+    def sites(self) -> list[str]:
+        """Everything that can be unlocked: the blocked services (AdGuard ids) and the extra domains."""
+        return list(self.cfg.services) + [d for d in self.cfg.domains if d not in self.cfg.services]
+
     @locked
-    def unlock(self, now: float, reason: str, devices: list[str] | None = None, via: str = "cli") -> dict:
+    def unlock(self, now: float, reason: str, devices: list[str] | None = None, via: str = "cli",
+               sites: list[str] | None = None) -> dict:
+        """Spend a token: open the chosen sites (never everything by default) on the chosen devices."""
         if not reason or len(reason.strip()) < 3:
             raise Refused("Give a reason for unlocking.")
+        sites = [x for x in dict.fromkeys(sites or [])]
+        if not sites:
+            raise Refused("Pick the sites you'll use. Only those open; the rest stays blocked.")
+        unknown_sites = [x for x in sites if x not in self.sites]
+        if unknown_sites:
+            raise Refused(f"Not on the block list: {', '.join(unknown_sites)}. Sites: {', '.join(self.sites)}")
         if self.in_quiet_hours(now):
             raise Refused(f"Quiet hours ({self.cfg.quiet_start:%H:%M}–{self.cfg.quiet_end:%H:%M}): no unlocking now.")
         targets = devices or list(self.cfg.active_devices)
@@ -147,19 +161,23 @@ class Guard:
         ends = {}
         for d in targets:
             start = active[d]["end_ts"] if d in active else now  # extends a running session
+            opened = sites
+            if d in active:   # extending: the running session gains the new sites now, the extension has both
+                opened = list(dict.fromkeys(self._session_sites(active[d]) + sites))
+                self.con.execute("UPDATE sessions SET sites=? WHERE id=?", (json.dumps(opened), active[d]["id"]))
             end = int(start + length)
             if self.in_quiet_hours(end - 1) and not self.in_quiet_hours(now):
                 end = int(self._quiet_start_ts(now))  # cut off at the start of quiet hours
             cur = self.con.execute(
-                "INSERT INTO sessions(device, start_ts, end_ts, reason, via) VALUES (?,?,?,?,?)",
-                (d, int(start), end, reason.strip(), via))
+                "INSERT INTO sessions(device, start_ts, end_ts, reason, via, sites) VALUES (?,?,?,?,?,?)",
+                (d, int(start), end, reason.strip(), via, json.dumps(opened)))
             ends[d] = end
             sid = cur.lastrowid
         self._add(now, pool, -1, "spend", str(sid), f"{','.join(targets)}: {reason.strip()}")
         until = max(ends.values())
-        notify(self.cfg, f"🔓 Unlocked {', '.join(targets)} until {self.local(until):%H:%M} — {reason.strip()}")
+        notify(self.cfg, f"🔓 Unlocked {', '.join(sites)} on {', '.join(targets)} until {self.local(until):%H:%M} — {reason.strip()}")
         self.sync(now)
-        return {"devices": targets, "until": self.local(until).strftime("%H:%M"), "pool": pool,
+        return {"devices": targets, "sites": sites, "until": self.local(until).strftime("%H:%M"), "pool": pool,
                 "balance": self.balance(now)}
 
     def _quiet_start_ts(self, now: float) -> float:
@@ -217,20 +235,34 @@ class Guard:
                 end += timedelta(days=1)
             open_until = int(end.timestamp())
         row = self.active_sessions(now).get(device)
-        if row:
+        if row and set(self._session_sites(row)) >= set(self.sites):   # the add-on only knows all-or-nothing
             open_until = max(open_until or 0, int(row["end_ts"]))
         bal = self.balance(now)
         return {"device": device, "now": int(now), "open_until": open_until, "quiet_hours": self.in_quiet_hours(now),
                 "tokens": bal["total"], "token_minutes": self.cfg.token_minutes, "domains": self.blocked_domains(now)}
 
     # --- enforcement ------------------------------------------------------------
-    def desired_state(self, now: float) -> dict[str, bool]:
-        """device -> True if it should be blocked right now."""
-        open_all = self.free_window(now) is not None
-        active = self.active_sessions(now)
-        return {d: not (open_all or d in active) for d in self.cfg.active_devices}
+    def _session_sites(self, row) -> list[str]:
+        try:
+            v = row["sites"]
+        except (IndexError, KeyError):
+            v = None
+        return json.loads(v) if v else list(self.sites)   # older sessions (before site picking): everything
 
-    def managed_rules(self, state: dict[str, bool]) -> list[str]:
+    def open_sites(self, now: float) -> dict[str, list[str]]:
+        """device -> the sites open right now (all of them in a free window)."""
+        if self.free_window(now) is not None:
+            return {d: list(self.sites) for d in self.cfg.active_devices}
+        active = self.active_sessions(now)
+        return {d: (self._session_sites(active[d]) if d in active else []) for d in self.cfg.active_devices}
+
+    def desired_state(self, now: float) -> dict[str, bool]:
+        """device -> True if anything is blocked on it right now (fully unlocked only when every site is open)."""
+        open_ = self.open_sites(now)
+        return {d: set(self.sites) - set(open_[d]) != set() for d in self.cfg.active_devices}
+
+    def managed_rules(self, state: dict[str, bool], open_: dict[str, list[str]] | None = None) -> list[str]:
+        open_ = open_ or {}
         rules = [f"@@||{dom}^" for dom in self.cfg.adblock_allow]
         for d, blocked in state.items():
             if self.cfg.devices.get(d) == "addon":
@@ -239,7 +271,7 @@ class Guard:
             # switch iCloud Private Relay off for this network instead of routing DNS around us.
             rules += [f"||{dom}^$client='{CLIENT_PREFIX}{d}',dnsrewrite=NXDOMAIN" for dom in self.cfg.always_nxdomain]
             if blocked:
-                rules += [f"||{dom}^$client='{CLIENT_PREFIX}{d}'" for dom in self.cfg.domains]
+                rules += [f"||{dom}^$client='{CLIENT_PREFIX}{d}'" for dom in self.cfg.domains if dom not in open_.get(d, [])]
         return rules
 
     def configure_filtering(self) -> None:
@@ -254,14 +286,16 @@ class Guard:
 
     def sync(self, now: float) -> dict[str, bool]:
         state = self.desired_state(now)
+        open_ = self.open_sites(now)
         if not self.adguard:
             return state
         for d, blocked in state.items():
             if self.cfg.devices[d] == "addon":
                 continue   # blocks in the browser itself (add-on), not through AdGuard
-            if self.adguard.ensure_client(d, self.cfg.devices[d], self.cfg.services if blocked else []):
-                log.info("%s: %s", d, "blocked" if blocked else "unblocked")
-        self.adguard.set_managed_rules(self.managed_rules(state))
+            still = [x for x in self.cfg.services if x not in open_[d]]
+            if self.adguard.ensure_client(d, self.cfg.devices[d], still):
+                log.info("%s: %s", d, f"open: {', '.join(open_[d])}" if open_[d] else "blocked")
+        self.adguard.set_managed_rules(self.managed_rules(state, open_))
         return state
 
     @locked

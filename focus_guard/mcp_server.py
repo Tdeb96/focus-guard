@@ -18,7 +18,8 @@ Before calling `unlock`:
 1. Call `status` to see the balance, what's running and today's usage.
 2. Ask what they want to do with the time and what they're putting off right now, unless they already said.
 3. If today's usage is already high or it's late, say so in one sentence. Suggest a quest if one fits.
-4. If they still want it, unlock with a reason that quotes what they said. It's their call, not yours.
+4. Ask which sites they need (from `status` → `sites`) and unlock only those — never everything by default.
+5. If they still want it, unlock with a reason that quotes what they said. It's their call, not yours.
 
 Granting tokens: use `claim_quest` when what they did matches a quest; check the proof first (for
 the workout quest, look at their Strava activities if you have the Strava connector). For anything
@@ -55,6 +56,8 @@ def build(guard: Guard, allowed_hosts: list[str]) -> FastMCP:
             "quiet_hours": f"{cfg.quiet_start:%H:%M}–{cfg.quiet_end:%H:%M}" if cfg.quiet_start else None,
             "in_quiet_hours": guard.in_quiet_hours(now),
             "devices": [d for d in cfg.active_devices],
+            "sites": guard.sites,
+            "open_sites": {d: v for d, v in guard.open_sites(now).items() if v},
             "today": next(iter(today.values())),
         }
 
@@ -64,14 +67,15 @@ def build(guard: Guard, allowed_hosts: list[str]) -> FastMCP:
         return _status(time.time())
 
     @mcp.tool()
-    def unlock(reason: str, devices: list[str] | None = None) -> dict:
-        """Spend one token to unlock the blocked sites for one token's worth of minutes.
+    def unlock(reason: str, sites: list[str], devices: list[str] | None = None) -> dict:
+        """Spend one token to open the chosen sites for one token's worth of minutes. Only those open.
 
+        sites: which ones — ask what they'll use, then pick from `status`'s `sites` (e.g. ["youtube"]).
         reason: what they'll use the time for, in their words. devices: e.g. ["iphone"]; default all their devices.
-        Unlocking while already unlocked extends the session.
+        Unlocking while already unlocked extends the session and adds the new sites.
         """
         try:
-            return guard.unlock(time.time(), reason, devices, via="claude")
+            return guard.unlock(time.time(), reason, devices, via="claude", sites=sites)
         except Refused as e:
             return {"refused": str(e)}
 

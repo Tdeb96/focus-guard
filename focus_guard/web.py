@@ -22,6 +22,7 @@ log = logging.getLogger("focus_guard")
 class UnlockBody(BaseModel):
     reason: str
     devices: list[str] | None = None
+    sites: list[str] = []          # which sites to open; required (an unlock never opens everything by default)
 
 
 class BrowserUpload(BaseModel):
@@ -87,6 +88,8 @@ def create_app(guard: Guard, run_background: bool = True, bootstrap=None) -> Fas
             "balance": guard.balance(now),
             "unlocked_until": {d: r["end_ts"] for d, r in guard.active_sessions(now).items()},
             "blocked": guard.desired_state(now),
+            "open_sites": guard.open_sites(now),
+            "sites": guard.sites,
             "quiet_hours": guard.in_quiet_hours(now),
             "addon_seen": {d: int(guard.con.execute("SELECT v FROM kv WHERE k=?", (f"addon_seen:{d}",)).fetchone()[0])
                            for d in cfg.addon_keys
@@ -98,7 +101,7 @@ def create_app(guard: Guard, run_background: bool = True, bootstrap=None) -> Fas
         if not cfg.web_unlock:
             raise HTTPException(403, "Unlocking from the web is off. Ask Claude.")
         try:
-            return guard.unlock(time.time(), body.reason, body.devices, via="web")
+            return guard.unlock(time.time(), body.reason, body.devices, via="web", sites=body.sites)
         except Refused as e:
             raise HTTPException(409, str(e))
 
@@ -204,12 +207,17 @@ def render_page(guard: Guard, now: float) -> str:
     devices = "".join(f'<label class="dev"><input type="checkbox" name="dev" value="{e(d)}" checked>{e(DEVICE_NAMES.get(d, d))}</label>'
                       for d in cfg.active_devices)
     lock_btn = f'<button class="btn danger" id="lock" type="button">{LOCK}Lock now</button>' if active else ""
+    already = set().union(*[set(guard._session_sites(r)) for r in active.values()]) if active else set()
+    site_boxes = "".join(f'<label class="site{" on" if x in already else ""}"><input type="checkbox" name="site" value="{e(x)}">{e(_pretty(x))}</label>'
+                         for x in guard.sites)
     if why_not:
         actions = f'<div class="actions">{lock_btn}</div><p class="note">{e(why_not)}</p>'
     else:
         actions = f"""<form id="u" class="unlock">
   <input name="reason" required minlength="10" maxlength="300" autocomplete="off"
     placeholder="What will you use {cfg.token_minutes} minutes for, and what are you putting off?">
+  <div class="sites-h">Which sites? <span class="muted">Only these open; the rest stays blocked.</span></div>
+  <div class="sites">{site_boxes}</div>
   <div class="devs">{devices}</div>
   <div class="actions"><button class="btn primary" type="submit">{UNLOCK}{'Extend' if active else 'Unlock'} · spend 1 token</button>{lock_btn}</div>
   <p class="note" id="msg"></p></form>"""
@@ -340,6 +348,11 @@ h3 { margin:0; font-size:15.5px; font-weight:700; } h4 { margin:14px 0 8px; font
 .tok { width:18px; height:18px; border-radius:50%; border:1.5px solid var(--stroke); } .tok.free { background:rgba(255,255,255,.88); border-color:transparent; } .tok.earned { background:var(--warn); border-color:transparent; }
 .tokens .t { font-size:13px; color:var(--muted); margin-left:6px; }
 .unlock { display:flex; flex-direction:column; gap:10px; margin-top:14px; }
+.sites-h { font-size:12.5px; font-weight:700; color:var(--text); } .sites-h .muted { font-weight:500; }
+.sites { display:flex; flex-wrap:wrap; gap:6px; }
+.site { display:inline-flex; align-items:center; gap:6px; padding:7px 12px; border-radius:999px; border:1px solid var(--stroke); background:rgba(255,255,255,.04); font-size:13px; cursor:pointer; user-select:none; }
+.site input { display:none; } .site:has(input:checked) { background:rgba(255,255,255,.92); color:#0b1220; border-color:transparent; }
+.site.on { border-color:rgba(74,222,128,.55); } .site.on::after { content:"open"; font-size:10.5px; font-weight:800; color:var(--ok); }
 .unlock input[name=reason] { width:100%; padding:11px 14px; border-radius:12px; border:1px solid var(--stroke); background:rgba(0,0,0,.25); outline:none; }
 .unlock input[name=reason]:focus { border-color:rgba(255,255,255,.4); } input::placeholder { color:var(--faint); }
 .devs, .actions, .chips { display:flex; gap:8px; flex-wrap:wrap; } .actions { margin-top:2px; }
@@ -408,8 +421,10 @@ PAGE_JS = """
   if (f) f.onsubmit = async ev => {
     ev.preventDefault();
     const devices = [...f.querySelectorAll('input[name=dev]:checked')].map(x => x.value);
+    const sites = [...f.querySelectorAll('input[name=site]:checked')].map(x => x.value);
+    if (!sites.length) return msg('Pick the sites you will use.');
     if (!devices.length) return msg('Pick at least one device.');
-    try { await post('/api/unlock', { reason: f.reason.value, devices }); location.reload(); } catch (e) { msg(e.message); }
+    try { await post('/api/unlock', { reason: f.reason.value, devices, sites }); location.reload(); } catch (e) { msg(e.message); }
   };
   const l = document.getElementById('lock');
   if (l) l.onclick = async () => { l.disabled = true; try { await post('/api/lock'); location.reload(); } catch (e) { msg(e.message); l.disabled = false; } };

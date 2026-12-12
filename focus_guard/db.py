@@ -51,6 +51,9 @@ def connect(path: Path) -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
+    # 2026-12-12: an unlock opens only the sites picked for it (JSON list; NULL = everything, older sessions)
+    if "sites" not in [r[1] for r in con.execute("PRAGMA table_info(sessions)")]:
+        con.execute("ALTER TABLE sessions ADD COLUMN sites TEXT")
     return con
 
 

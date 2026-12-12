@@ -116,7 +116,7 @@ def test_blocked_by_default_and_unlock_flow(env):
     assert "||nu.nl^$client='focus-macbook'" in fake.user_rules
     assert fake.user_rules.index(RULES_BEGIN) < fake.user_rules.index(RULES_END)
 
-    res = g.unlock(NOON, "watch one video, then taxes", via="test")
+    res = g.unlock(NOON, "watch one video, then taxes", via="test", sites=g.sites)
     assert res["until"] == "12:30" and res["pool"] == "free"
     assert fake.clients["focus-macbook"]["blocked_services"] == []
     assert fake.clients["focus-iphone"]["blocked_services"] == []
@@ -132,10 +132,10 @@ def test_blocked_by_default_and_unlock_flow(env):
 
 def test_one_device_and_extension(env):
     g, fake = env
-    g.unlock(NOON, "youtube on phone", ["iphone"])
+    g.unlock(NOON, "youtube on phone", ["iphone"], sites=g.sites)
     assert fake.clients["focus-iphone"]["blocked_services"] == []
     assert fake.clients["focus-macbook"]["blocked_services"] == g.cfg.services
-    res = g.unlock(NOON + 600, "another one", ["iphone"])
+    res = g.unlock(NOON + 600, "another one", ["iphone"], sites=g.sites)
     assert res["until"] == "13:00"  # extends the running session
     assert g.balance(NOON)["free"] == 1
 
@@ -143,18 +143,18 @@ def test_one_device_and_extension(env):
 def test_tokens_run_out_and_reset_next_day(env):
     g, _ = env
     for i in range(3):
-        g.unlock(NOON + i * 3600, "reason here")
+        g.unlock(NOON + i * 3600, "reason here", sites=g.sites)
     with pytest.raises(Refused, match="No tokens"):
-        g.unlock(NOON + 4 * 3600, "reason here")
+        g.unlock(NOON + 4 * 3600, "reason here", sites=g.sites)
     assert g.balance(NOON + 24 * 3600)["free"] == 3
 
 
 def test_quiet_hours(env):
     g, _ = env
     with pytest.raises(Refused, match="Quiet hours"):
-        g.unlock(ts("2026-12-07T23:45"), "late scrolling")
+        g.unlock(ts("2026-12-07T23:45"), "late scrolling", sites=g.sites)
     # a session started just before quiet hours is cut off when they begin
-    res = g.unlock(ts("2026-12-07T23:15"), "one episode")
+    res = g.unlock(ts("2026-12-07T23:15"), "one episode", sites=g.sites)
     assert res["until"] == "23:30"
 
 
@@ -167,7 +167,7 @@ def test_earning(env):
     assert g.balance(NOON)["earned"] == 2
     # free tokens are spent before earned ones
     for i in range(4):
-        g.unlock(NOON + i * 3600, "reason here")
+        g.unlock(NOON + i * 3600, "reason here", sites=g.sites)
     assert g.balance(NOON)["earned"] == 1
     # ad-hoc grants are capped per day
     g.grant_adhoc(NOON, 2, "filed the tax return")
@@ -269,9 +269,11 @@ def test_web_and_mcp(env):
         assert {"status", "unlock", "claim_quest", "grant_tokens", "usage_report", "lock_now"} <= names
         r = c.post("/mcp", headers={k: v for k, v in hdr.items() if k != "Tailscale-Funnel-Request"},
                    json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                         "params": {"name": "unlock", "arguments": {"reason": "one video before dinner"}}})
+                         "params": {"name": "unlock", "arguments": {"reason": "one video before dinner", "sites": ["youtube"]}}})
         assert r.status_code == 200, r.text
-        assert fake.clients["focus-macbook"]["blocked_services"] == []
+        assert "youtube" not in fake.clients["focus-macbook"]["blocked_services"]
+        assert "reddit" in fake.clients["focus-macbook"]["blocked_services"]     # only the chosen site opened
+        assert 'name="site" value="youtube"' in c.get("/").text                 # the page asks which sites
 
 
 def test_adblock_and_exempt(env):
@@ -299,7 +301,7 @@ def test_addon_device_blocks_in_the_browser_not_adguard(env):
     st = g.addon_state("worklaptop", NOON)
     assert st["open_until"] is None and "nu.nl" in st["domains"]        # locked; the extra domains are in the list
     assert set(st) == {"device", "now", "open_until", "quiet_hours", "tokens", "token_minutes", "domains"}   # nothing else leaves
-    g.unlock(NOON, "lunch break video", devices=["worklaptop"], via="test")
+    g.unlock(NOON, "lunch break video", devices=["worklaptop"], via="test", sites=g.sites)
     assert g.addon_state("worklaptop", NOON + 60)["open_until"] == int(NOON + 30 * 60)
     assert g.addon_state("worklaptop", NOON + 31 * 60)["open_until"] is None
 
@@ -314,3 +316,22 @@ def test_addon_state_endpoint_needs_the_key(env):
     assert c.get("/a/" + "b" * 32 + "/state").status_code == 404
     assert c.get("/a/" + "a" * 32 + "/state", headers={"Tailscale-Funnel-Request": "?1"}).json()["device"] == "worklaptop"
     assert c.get("/api/status", headers={"Tailscale-Funnel-Request": "?1"}).status_code == 404   # the rest stays off the internet
+
+
+
+def test_unlock_opens_only_the_chosen_sites(env):
+    g, fake = env
+    with pytest.raises(Refused):
+        g.unlock(NOON, "something", ["macbook"])                     # no sites picked: refused
+    with pytest.raises(Refused):
+        g.unlock(NOON, "something", ["macbook"], sites=["myspace"])  # not on the block list
+    g.unlock(NOON, "one tutorial video", ["macbook"], sites=["youtube"])
+    blocked = fake.clients["focus-macbook"]["blocked_services"]
+    assert "youtube" not in blocked and "reddit" in blocked             # only YouTube opened
+    assert "||nu.nl^$client='focus-macbook'" in fake.user_rules       # extra domains stay blocked
+    assert fake.clients["focus-iphone"]["blocked_services"] == g.cfg.services   # other device untouched
+    assert g.open_sites(NOON + 60)["macbook"] == ["youtube"]
+    g.unlock(NOON + 300, "check the news", ["macbook"], sites=["nu.nl"])  # extending adds the site now
+    assert set(g.open_sites(NOON + 360)["macbook"]) == {"youtube", "nu.nl"}
+    assert not any("nu.nl" in r and "macbook" in r for r in fake.user_rules)
+    assert g.desired_state(NOON + 360)["macbook"] is True              # still partly blocked
